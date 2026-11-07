@@ -18,12 +18,16 @@ public sealed class VideoPipeline
     private readonly IAppStateStore _store;
     private readonly ShaderInstaller _shaderInstaller;
 
-    public VideoPipeline(PlaybackSession session, IAppStateStore store, ShaderInstaller shaderInstaller)
+    public VideoPipeline(PlaybackSession session, IAppStateStore store, ShaderInstaller shaderInstaller, CompareMode compare)
     {
         _session = session;
         _store = store;
         _shaderInstaller = shaderInstaller;
+        Compare = compare;
     }
+
+    /// <summary>Live before/after comparison state (session only).</summary>
+    public CompareMode Compare { get; }
 
     /// <summary>Raised after ELYFLOW was (re)applied on ELYCORE so diagnostics can refresh.</summary>
     public event Action? ElyFlowApplied;
@@ -37,6 +41,22 @@ public sealed class VideoPipeline
         ApplyElyColor();
         ApplyElySound();
         ApplyElyFlow();
+        ApplyCompare();
+    }
+
+    // ============ BEFORE / AFTER ============
+    /// <summary>True when the current backend and media can show the comparison (mpv, video).</summary>
+    public bool CompareAvailable =>
+        _session.Backend is MpvHwndBackend && _session.HasMedia &&
+        _session.Current is { } item && !MediaKinds.IsAudioOnly(item);
+
+    /// <summary>Applies the comparison state to the backend; returns whether it is shown.</summary>
+    public bool ApplyCompare()
+    {
+        if (_session.Backend is not MpvHwndBackend mpv) return false;
+        var shown = Compare.Enabled && CompareAvailable;
+        mpv.SetCompare(shown, Compare.Split);
+        return shown;
     }
 
     // ============ UPSCALING (internal mpv) ============

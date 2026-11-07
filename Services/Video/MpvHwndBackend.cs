@@ -269,7 +269,7 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
         // "None": no upscaler at all - only the image effects, lightest scaler.
         if (_upMethod == "none")
         {
-            SetProp("glsl-shaders", "glsl-shaders", ShaderList(ShaderCatalog.EffectChain(_upEffects)));
+            ApplyShaderList(ShaderCatalog.EffectChain(_upEffects));
             SetProp("scale", "scale", "bilinear");
         }
         else
@@ -283,7 +283,7 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
             // here; ShaderInstaller generates them and re-applies.
             // The GLSL upscalers target the window size themselves; mpv's
             // scaler handles what they leave over.
-            SetProp("glsl-shaders", "glsl-shaders", ShaderList(ShaderCatalog.ChainFor(_upMethod, _upSharpen, _upEffects)));
+            ApplyShaderList(ShaderCatalog.ChainFor(_upMethod, _upSharpen, _upEffects));
             SetProp("scale", "scale", ShaderCatalog.IsShaderMethod(_upMethod) ? "ewa_lanczossharp" : _upMethod);
         }
 
@@ -297,6 +297,13 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
     // pre-upscaled size. The ratio needs the source height, only known once
     // the stream decodes; until then a short probe retries (ApplyTargetProbe).
     private void ApplyTargetScale()
+    {
+        ApplyTargetScaleCore();
+        // The d3d11vpp ratio feeds the comparison's source reconstruction.
+        if (_compare) UpdateCompareParameters();
+    }
+
+    private void ApplyTargetScaleCore()
     {
         _targetProbe?.Stop();
 
@@ -317,7 +324,7 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
                 // re-enable it immediately when real upscaling is detected.
                 if (ShaderCatalog.IsShaderMethod(_upMethod))
                 {
-                    SetProp("glsl-shaders", "glsl-shaders", ShaderList(ShaderCatalog.EffectChain(_upEffects)));
+                    ApplyShaderList(ShaderCatalog.EffectChain(_upEffects));
                     _aiShadersSuppressed = true;
                 }
                 return;
@@ -360,7 +367,7 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
                                  ShaderCatalog.IsShaderMethod(_upMethod);
             if (shouldSuppress && !_aiShadersSuppressed)
             {
-                SetProp("glsl-shaders", "glsl-shaders", ShaderList(ShaderCatalog.EffectChain(_upEffects)));
+                ApplyShaderList(ShaderCatalog.EffectChain(_upEffects));
                 SetProp("scale", "scale", "ewa_lanczossharp");
                 _aiShadersSuppressed = true;
                 DebugConsole.Info(shouldUseVsr
@@ -424,7 +431,7 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
         var suppress = _rtxVsr && useVpp && ShaderCatalog.IsShaderMethod(_upMethod);
         if (suppress && !_aiShadersSuppressed)
         {
-            SetProp("glsl-shaders", "glsl-shaders", ShaderList(ShaderCatalog.EffectChain(_upEffects)));
+            ApplyShaderList(ShaderCatalog.EffectChain(_upEffects));
             SetProp("scale", "scale", "ewa_lanczossharp");
             _aiShadersSuppressed = true;
             DebugConsole.Info($"mpv(HWND): GLSL shaders suspended; RTX VSR handles {ratio:0.0#}x upscaling.");
@@ -436,18 +443,223 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
         }
     }
 
+    // Single entry point for glsl-shaders: remembers the chain so the
+    // before/after comparison can wrap or unwrap it at any time.
+    private void ApplyShaderList(IEnumerable<string> files)
+    {
+        _shaderFiles = files.ToList();
+        SetProp("glsl-shaders", "glsl-shaders", ShaderList(_shaderFiles));
+    }
+
     // mpv path list (';' on Windows) of the shader files present on disk.
     // Suspending the upscaler chain keeps the image effects (EffectChain).
-    private static string ShaderList(IEnumerable<string> files)
+    // While comparing, the capture shader leads the chain and OUTPUT-stage
+    // effects are limited to the "after" side.
+    private string ShaderList(IEnumerable<string> files)
     {
         var paths = new List<string>();
+        if (_compare)
+        {
+            var deband = _compareRestore.TryGetValue("deband", out var value) && value == "yes"
+                ? ShaderCatalog.DebandOptions(_upEffects) : null;
+            if (CompareShaderFiles.Capture(split: true, deband) is { } capture) paths.Add(capture);
+            else DebugConsole.Warn("Before/after: the comparison shader could not be written.");
+        }
         foreach (var file in files)
         {
             var path = ShaderCatalog.PathFor(file);
-            if (File.Exists(path)) paths.Add(path.Replace('\\', '/'));
-            else DebugConsole.Warn("mpv(HWND): shader not available yet: " + file);
+            if (!File.Exists(path))
+            {
+                DebugConsole.Warn("mpv(HWND): shader not available yet: " + file);
+                continue;
+            }
+            if (_compare) path = CompareShaderFiles.WrappedEffect(path) ?? path;
+            paths.Add(path.Replace('\\', '/'));
         }
         return string.Join(";", paths);
+    }
+
+    // ============ BEFORE / AFTER COMPARISON ============
+    // "Before" is the source as a basic player shows it; mpv's shader draws
+    // both sides (see CompareShader). mpv's deband and linear-light scaling
+    // are overridden while comparing (deband moves into the capture shader,
+    // linear scaling would put the SCALED divider in another gamma space)
+    // and restored afterwards. ELYCORE keeps its own presentation stages
+    // (RTX VSR, FRUC) on the "after" side through ConfigureCompare.
+    private static readonly string[] CompareOverriddenOptions =
+        ["deband", "linear-downscaling", "linear-upscaling", "sigmoid-upscaling"];
+    private readonly Dictionary<string, string> _compareRestore = new(StringComparer.Ordinal);
+    private List<string> _shaderFiles = new();
+    private bool _compare;
+    private double _compareSplit = 0.5;
+    private string _compareOptions = "";
+    private (float Split, float Aspect) _compareNative = (-1, -1);
+    // Source description read from mpv (refreshed by the probes, never by a
+    // divider move: a read waits for mpv's core while a drain set holds it).
+    private CompareParameters _compareSource = new(0.5, false, 0.2126, 0.0722, 1);
+    private double _compareAspect;
+
+    // Setting glsl-shader-opts blocks until mpv's renderer applied it (about
+    // 25-35 ms, measured on gpu-next and the classic renderer): a divider
+    // drag on the UI thread stuttered. Updates are therefore sent by one
+    // background drain that always takes the latest value (dropping stale
+    // intermediate positions), and the ELYCORE split follows right after
+    // mpv's so both sides of the picture move together.
+    private readonly object _compareSync = new();
+    private string? _queuedCompareOptions;
+    private (bool Enabled, float Split, float Aspect)? _queuedCompareNative;
+    private bool _compareDraining;
+    private bool _compareClosed;
+    private Task? _compareDrain;
+
+    public bool IsCompareActive => _compare;
+
+    /// <summary>Display aspect cached for the comparison divider (no mpv call), 0 when unknown.</summary>
+    public double CompareDisplayAspect => _compareAspect;
+
+    /// <summary>
+    /// Writes a screenshot: "video" = the decoded source frame (no shader,
+    /// no OSD), "window" = what mpv renders (shaders and comparison included).
+    /// </summary>
+    public bool Screenshot(string path, string mode = "video") =>
+        Cmd("screenshot-to-file", "screenshot-to-file", path, mode);
+
+    /// <summary>Display aspect of the video (dwidth/dheight), 0 when unknown.</summary>
+    public double DisplayAspect()
+    {
+        var w = GetLong("dwidth");
+        var h = GetLong("dheight");
+        return w > 0 && h > 0 ? w / (double)h : 0;
+    }
+
+    /// <summary>Turns the before/after comparison on or off, or moves its divider (0..1 of the video width).</summary>
+    public void SetCompare(bool enabled, double split)
+    {
+        _compareSplit = Math.Clamp(double.IsFinite(split) ? split : 0.5, 0, 1);
+        if (enabled == _compare)
+        {
+            // A divider move: cached source description only, no mpv read.
+            if (enabled) UpdateCompareParameters(refreshSource: false);
+            return;
+        }
+
+        if (enabled)
+        {
+            foreach (var name in CompareOverriddenOptions) _compareRestore[name] = GetString(name);
+            _compare = true;
+            ApplyCompareOverrides();
+        }
+        else
+        {
+            _compare = false;
+            foreach (var (name, value) in _compareRestore)
+                if (!string.IsNullOrEmpty(value)) SetProp(name, name, value);
+            _compareRestore.Clear();
+            _compareOptions = "";
+            _compareNative = (-1, -1);
+            QueueCompareUpdate("", _elyCore ? (false, 0.5f, 0f) : null);
+        }
+        SetProp("glsl-shaders", "glsl-shaders", ShaderList(_shaderFiles));
+        if (_compare) UpdateCompareParameters(force: true);
+        DebugConsole.Info(_compare
+            ? string.Create(CultureInfo.InvariantCulture, $"Before/after comparison on (divider {_compareSplit:0.00}).")
+            : "Before/after comparison off.");
+    }
+
+    private void ApplyCompareOverrides()
+    {
+        SetProp("deband=no (comparison)", "deband", "no");
+        SetProp("linear-downscaling=no (comparison)", "linear-downscaling", "no");
+        SetProp("linear-upscaling=no (comparison)", "linear-upscaling", "no");
+        SetProp("sigmoid-upscaling=no (comparison)", "sigmoid-upscaling", "no");
+    }
+
+    // Source matrix/levels/siting after the filter chain (d3d11vpp may change
+    // them), the d3d11vpp pre-upscale ratio and the divider. Cheap: polled by
+    // the playback probe so a zap to a differently encoded channel follows.
+    private void UpdateCompareParameters(bool force = false, bool refreshSource = true)
+    {
+        if (!_compare) return;
+        if (refreshSource)
+        {
+            // Polled while playing: skip while a drain is waiting on mpv's
+            // core (a divider drag), the next probe catches up.
+            lock (_compareSync)
+                if (_compareDraining && !force) return;
+            string Param(string name)
+            {
+                var value = GetString("video-out-params/" + name);
+                return string.IsNullOrEmpty(value) ? GetString("video-params/" + name) : value;
+            }
+            var (kr, kb) = CompareShader.Coefficients(Param("colormatrix"));
+            var (left, top) = CompareShader.Siting(Param("chroma-location"));
+            var sourceScale = !_elyCore && _activeVppRatio > 1.02 ? _activeVppRatio : 1.0;
+            _compareSource = new CompareParameters(0.5,
+                string.Equals(Param("colorlevels"), "full", StringComparison.OrdinalIgnoreCase),
+                kr, kb, sourceScale, left, top);
+            _compareAspect = DisplayAspect();
+        }
+        var options = CompareShader.Options(_compareSource with { Split = _compareSplit });
+        string? queuedOptions = null;
+        if (force || options != _compareOptions)
+        {
+            queuedOptions = options;
+            _compareOptions = options;
+        }
+
+        (bool, float, float)? queuedNative = null;
+        if (_elyCore)
+        {
+            var native = ((float)_compareSplit, (float)_compareAspect);
+            if (force || native != _compareNative)
+            {
+                queuedNative = (true, native.Item1, native.Item2);
+                _compareNative = native;
+            }
+        }
+        if (queuedOptions != null || queuedNative != null) QueueCompareUpdate(queuedOptions, queuedNative);
+    }
+
+    private void QueueCompareUpdate(string? options, (bool Enabled, float Split, float Aspect)? native)
+    {
+        lock (_compareSync)
+        {
+            if (_compareClosed) return;
+            if (options != null) _queuedCompareOptions = options;
+            if (native != null) _queuedCompareNative = native;
+            if (_compareDraining) return;
+            _compareDraining = true;
+            _compareDrain = Task.Run(DrainCompareUpdates);
+        }
+    }
+
+    private void DrainCompareUpdates()
+    {
+        while (true)
+        {
+            string? options;
+            (bool Enabled, float Split, float Aspect)? native;
+            lock (_compareSync)
+            {
+                options = _queuedCompareOptions;
+                native = _queuedCompareNative;
+                _queuedCompareOptions = null;
+                _queuedCompareNative = null;
+                if (_compareClosed || (options == null && native == null))
+                {
+                    _compareDraining = false;
+                    return;
+                }
+            }
+            try
+            {
+                // Dispose waits for this drain before releasing the handle.
+                if (options != null && MpvInterop.SetString(Handle, "glsl-shader-opts", options) < 0)
+                    DebugConsole.Warn("Before/after: mpv rejected the comparison parameters.");
+                if (native is { } n) ElyFlowRendererInterop.ConfigureCompare(n.Enabled, n.Split, n.Aspect);
+            }
+            catch (Exception ex) { DebugConsole.Warn("Before/after: update failed (" + ex.Message + ")."); }
+        }
     }
 
     // Size of the video output in physical pixels (mpv's OSD matches the window).
@@ -819,6 +1031,15 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
     public void Dispose()
     {
         DebugConsole.Step("mpv(HWND): disposing the backend...");
+        // The comparison drain must never touch a released mpv handle.
+        Task? drain;
+        lock (_compareSync)
+        {
+            _compareClosed = true;
+            drain = _compareDrain;
+        }
+        try { drain?.Wait(1000); }
+        catch (Exception ex) { DebugConsole.Warn("Before/after: pending update ended with " + ex.Message); }
         _targetProbe?.Stop();
         _playbackStateProbe.Stop();
         _playbackStateProbe.Tick -= OnPlaybackStateProbeTick;
@@ -897,6 +1118,9 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
 
         // Apply the user's upscaling choices (scale algorithm, sharpen, target res).
         ApplyStoredUpscaling();
+        // The profile and deband defaults above would undo the comparison's
+        // overrides on every Play.
+        if (_compare) ApplyCompareOverrides();
     }
 
     private IReadOnlyList<VideoTrack> GetTracksByType(string type)
@@ -1007,6 +1231,7 @@ public sealed class MpvHwndBackend : IVideoBackend, IElySoundBackend
         if (!idle && !eofReached)
         {
             _observedActiveMedia = true;
+            if (_compare) UpdateCompareParameters();
             _lastObservedPositionMs = Math.Max(0, (long)(GetDouble("time-pos") * 1000.0));
             _lastObservedLengthMs = Math.Max(0, (long)(GetDouble("duration") * 1000.0));
             if (_elySound.HasPendingApply)

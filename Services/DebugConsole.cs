@@ -372,6 +372,18 @@ public static class DebugConsole
         lock (_lock) _commands[name.ToLowerInvariant()] = (description, handler);
     }
 
+    /// <summary>Runs one console command line (diagnostic automation); returns its output.</summary>
+    public static string? Execute(string line)
+    {
+        var parts = line.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) return null;
+        (string desc, Func<string[], string?> handler) entry;
+        bool found;
+        lock (_lock) found = _commands.TryGetValue(parts[0].ToLowerInvariant(), out entry);
+        if (!found) return $"Unknown command: '{parts[0]}'.";
+        return entry.handler(parts.Skip(1).ToArray());
+    }
+
     public static void StartCommandLoop()
     {
         if (!_consoleAvailable) return;

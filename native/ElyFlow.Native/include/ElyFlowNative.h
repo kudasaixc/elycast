@@ -181,7 +181,7 @@ struct ElyFlowRendererState
     char message[512];
 };
 
-constexpr uint32_t ELYFLOW_RENDERER_ABI_VERSION = 10;
+constexpr uint32_t ELYFLOW_RENDERER_ABI_VERSION = 11;
 ELYFLOW_API uint32_t ElyFlowRenderer_GetAbiVersion();
 // Checks D3D11 + WGL_NV_DX_interop2 availability without mpv (cheap, safe).
 ELYFLOW_API int32_t ElyFlowRenderer_Preflight(char* message, int32_t messageSize);
@@ -195,6 +195,13 @@ ELYFLOW_API void ElyFlowRenderer_ConfigureVsr(int32_t enable, uint32_t sourceWid
 // destroys the FRUC session at the next frame without tearing down the
 // pipeline, so playback is never interrupted by the switch.
 ELYFLOW_API void ElyFlowRenderer_ConfigureFruc(int32_t enable);
+// Before/after comparison (ABI v11). mpv draws the split itself; ELYCORE
+// keeps the "before" side free of its own presentation stages: with RTX VSR
+// active that side is the bilinear upscale of mpv's source-size frame, and
+// with FRUC active it holds the real frame instead of the interpolated one.
+// split: divider position, 0..1 of the displayed video width.
+// displayAspect: display aspect of the video (letterbox geometry), 0 = fill.
+ELYFLOW_API void ElyFlowRenderer_ConfigureCompare(int32_t enable, float split, float displayAspect);
 ELYFLOW_API int32_t ElyFlowRenderer_GetState(ElyFlowRendererState* state);
 ELYFLOW_API void ElyFlowRenderer_Destroy();
 

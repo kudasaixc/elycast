@@ -905,6 +905,21 @@ internal static class LocalizationCatalog
             ["Maximum"] = "Maximale",
             ["RTX VSR and frame generation only affect the display and are not exported."] = "RTX VSR et la génération d'images n'agissent que sur l'affichage et ne sont pas exportés.",
             ["Show file"] = "Afficher le fichier",
+            ["BEFORE"] = "AVANT",
+            ["AFTER · ELYCAST"] = "APRÈS · ELYCAST",
+            ["Before"] = "Avant",
+            ["After · ElyCast"] = "Après · ElyCast",
+            ["Compare with and without the ElyCast enhancements"] = "Comparer avec et sans les améliorations ElyCast",
+            ["Hide the before/after comparison"] = "Masquer la comparaison avant / après",
+            ["Before/after comparison"] = "Comparaison avant / après",
+            ["Split screen: the source on the left, ElyCast on the right, with two zooms on the same area."] = "Écran partagé : la source à gauche, ElyCast à droite, avec deux zooms sur la même zone.",
+            ["Zoom ×{0}"] = "Zoom ×{0}",
+            ["Magnification of the zoomed area"] = "Grossissement de la zone zoomée",
+            ["Auto"] = "Auto",
+            ["Pick the most detailed area of the current picture"] = "Choisir la zone la plus détaillée de l'image actuelle",
+            ["Click the picture to choose the zoomed area."] = "Cliquez sur l'image pour choisir la zone zoomée.",
+            ["The comparison could not be prepared for the export."] = "La comparaison n'a pas pu être préparée pour l'export.",
+            ["before-after"] = "avant-apres",
         };
 
     private static readonly IReadOnlyDictionary<string, string> English =

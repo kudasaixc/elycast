@@ -58,9 +58,13 @@ internal sealed class ClipExportController
         _shaders = shaders;
         _exporter = exporter;
         _recordTimer.Tick += (_, _) => UpdateRecordText();
+        Compare = new ClipCompareOptions(view, session);
         playback.PlaybackStarting += () => FinishRecordingIfDetached(starting: true);
         playback.MediaStateChanged += () => { FinishRecordingIfDetached(starting: false); RefreshButton(); };
     }
+
+    /// <summary>The before/after section of the card.</summary>
+    public ClipCompareOptions Compare { get; }
 
     public static string ClipsFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "ElyCast");
 
@@ -137,6 +141,7 @@ internal sealed class ClipExportController
             _subtitleTracks = [];
             _playingSubtitleId = null;
         }
+        Compare.Capture(item, changed, backend as MpvHwndBackend, _displayWidth, _displayHeight);
 
         if (changed)
         {
@@ -207,6 +212,7 @@ internal sealed class ClipExportController
         _view.ClipOpenFolderBtn.Visibility = !exporting && _lastOutput != null ? Visibility.Visible : Visibility.Collapsed;
         _view.ClipStartBox.IsEnabled = _view.ClipEndBox.IsEnabled = !exporting;
         _view.ClipResolutionCombo.IsEnabled = _view.ClipQualityCombo.IsEnabled = _view.ClipSubtitleCombo.IsEnabled = _view.ClipFormatCombo.IsEnabled = _view.ClipWatermarkCombo.IsEnabled = !exporting;
+        Compare.Render(exporting);
         UpdateDuration();
         UpdateRecordText();
         RefreshButton();
@@ -278,7 +284,19 @@ internal sealed class ClipExportController
         var quality = _view.ClipQualityCombo.SelectedItem is ComboBoxItem { Tag: string q } &&
                       Enum.TryParse<ClipQuality>(q, out var parsed) ? parsed : ClipQuality.High;
         var (width, outHeight) = ClipExportPlanner.OutputSize(_displayWidth, _displayHeight, height);
-        var output = ClipExportPlanner.OutputPath(ClipsFolder, _item?.Name ?? "", start, end, outHeight);
+        ClipCompareExport? compare = null;
+        string? labelsFile = null;
+        if (Compare.Requested)
+        {
+            compare = Compare.Prepare(width, outHeight, settings, out labelsFile);
+            if (compare == null)
+            {
+                SetStatus("The comparison could not be prepared for the export.");
+                return;
+            }
+        }
+        var output = ClipExportPlanner.OutputPath(ClipsFolder, _item?.Name ?? "", start, end, outHeight,
+            compare != null ? LocalizationService.T("before-after") : null);
 
         var cts = new CancellationTokenSource();
         _exportCts = cts;
@@ -300,10 +318,12 @@ internal sealed class ClipExportController
             var codec = _view.ClipFormatCombo.SelectedItem is ComboBoxItem { Tag: string c } &&
                         Enum.TryParse<ClipCodec>(c, out var parsedCodec) ? parsedCodec : ClipCodec.Av1;
             var watermark = ClipExportPlanner.ParseWatermarkPosition(settings.ClipWatermarkPosition);
-            var request = new ClipExportRequest(source, output, start, end, width, outHeight, quality, _audioTrackId, subtitles, codec, watermark);
+            var request = new ClipExportRequest(source, output, start, end, width, outHeight, quality, _audioTrackId, subtitles, codec, watermark, compare);
             DebugConsole.Info($"Clip export: {(start is { } s ? ClipExportPlanner.FormatTime(s) : "recording")}" +
                               $"{(end is { } e ? " -> " + ClipExportPlanner.FormatTime(e) : "")}, {width}x{outHeight}, {quality}, " +
-                              $"pipeline: {string.Join(" + ", ClipExportPlanner.DescribePipeline(settings).DefaultIfEmpty("none"))}");
+                              $"pipeline: {string.Join(" + ", ClipExportPlanner.DescribePipeline(settings).DefaultIfEmpty("none"))}" +
+                              (compare != null ? string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                                  $", before/after with zoom x{compare.Parameters.Zoom!.Factor:0} at {compare.Parameters.Zoom.X:0.00},{compare.Parameters.Zoom.Y:0.00}") : ""));
             var progress = new Progress<ClipExportProgress>(p =>
             {
                 if (!ReferenceEquals(_exportCts, cts)) return;
@@ -344,11 +364,27 @@ internal sealed class ClipExportController
         {
             if (ReferenceEquals(_exportCts, cts)) _exportCts = null;
             cts.Dispose();
+            if (labelsFile != null) TryDelete(labelsFile);
             Render();
         }
     }
 
     public void Cancel() => _exportCts?.Cancel();
+
+    /// <summary>Diagnostics (ELYCAST_DIAGNOSTIC_EXPORT): exports a range of the playing media through the card.</summary>
+    public async Task<string?> ExportForDiagnosticsAsync(double start, double end, bool compare)
+    {
+        Open();
+        if (!IsOpen) return null;
+        _view.ClipStartBox.Text = ClipExportPlanner.FormatTime(start);
+        _view.ClipEndBox.Text = ClipExportPlanner.FormatTime(end);
+        _view.ClipCompareSwitch.IsChecked = compare;
+        Render();
+        if (compare) await Compare.AutoZoomAsync();
+        DebugConsole.Info("Diagnostic export: " + Compare.Describe(compare) + ".");
+        await ExportRangeAsync();
+        return _lastOutput;
+    }
 
     public void OpenFolder()
     {

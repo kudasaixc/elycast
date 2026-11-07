@@ -13,7 +13,8 @@ namespace Elysium_Cast_IPTV.Shell;
 
 /// <summary>
 /// Opt-in automated smoke/performance hooks driven by environment variables
-/// (<c>ELYCAST_DIAGNOSTIC_FILE</c>, <c>..._ELYSOUND_SWEEP</c>, <c>..._PIPELINE_SWEEP</c>).
+/// (<c>ELYCAST_DIAGNOSTIC_FILE</c>, <c>..._ELYSOUND_SWEEP</c>, <c>..._PIPELINE_SWEEP</c>,
+/// <c>..._COMPARE</c> = divider position or <c>sweep</c>).
 /// Never active in a normal startup.
 /// </summary>
 internal sealed class DiagnosticRunner
@@ -22,9 +23,14 @@ internal sealed class DiagnosticRunner
     private readonly PlaybackSession _session;
     private readonly PlaybackController _playback;
     private readonly ConnectionController _connection;
+    private readonly CompareController _compare;
+    private readonly ClipExportController _clip;
 
-    public DiagnosticRunner(Dispatcher dispatcher, PlaybackSession session, PlaybackController playback, ConnectionController connection)
+    public DiagnosticRunner(Dispatcher dispatcher, PlaybackSession session, PlaybackController playback, ConnectionController connection,
+        CompareController compare, ClipExportController clip)
     {
+        _compare = compare;
+        _clip = clip;
         _dispatcher = dispatcher;
         _session = session;
         _playback = playback;
@@ -55,6 +61,9 @@ internal sealed class DiagnosticRunner
             ElySoundSweepAsync().Forget("Diagnostic ELYSOUND+ sweep");
             PipelineSweepAsync().Forget("Diagnostic pipeline sweep");
             LogStatsAsync(backend).Forget("Diagnostic statistics");
+            CommandsAsync().Forget("Diagnostic console commands");
+            CompareAsync().Forget("Diagnostic before/after comparison");
+            ExportAsync().Forget("Diagnostic clip export");
         };
         timer.Start();
     }
@@ -93,6 +102,97 @@ internal sealed class DiagnosticRunner
         backend.ConfigureElyCoreFruc(true);
         await Task.Delay(3600);
         DebugConsole.Info("Diagnostic pipeline VSR+FRUC:\n" + Snapshot(backend, ElyFlowRendererInterop.GetState()));
+    }
+
+    // ELYCAST_DIAGNOSTIC_EXPORT="start,end[,compare]" (seconds): one export
+    // through the clip card, logged with its output path.
+    private async Task ExportAsync()
+    {
+        var spec = Environment.GetEnvironmentVariable("ELYCAST_DIAGNOSTIC_EXPORT")?.Split(',');
+        if (spec is not { Length: >= 2 } ||
+            !double.TryParse(spec[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var start) ||
+            !double.TryParse(spec[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var end))
+            return;
+        await Task.Delay(6000);
+        var output = await _clip.ExportForDiagnosticsAsync(start, end, spec.Length > 2 && spec[2] == "compare");
+        DebugConsole.Info("Diagnostic export finished: " + (output ?? "no output"));
+    }
+
+    // ELYCAST_DIAGNOSTIC_COMMANDS="upscale anime4k-fast;elycolor elycolor-film":
+    // console commands run in order once playback started (clean runs only
+    // change in-memory settings: saves are suppressed).
+    private async Task CommandsAsync()
+    {
+        var commands = Environment.GetEnvironmentVariable("ELYCAST_DIAGNOSTIC_COMMANDS");
+        if (string.IsNullOrWhiteSpace(commands)) return;
+        await Task.Delay(800);
+        foreach (var line in commands.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            try { DebugConsole.Info("Diagnostic command '" + line + "': " + DebugConsole.Execute(line)); }
+            catch (Exception ex) { DebugConsole.Warn("Diagnostic command '" + line + "' failed: " + ex.Message); }
+            await Task.Delay(400);
+        }
+    }
+
+    // Before/after: a fixed divider, or a sweep that times every divider move.
+    private async Task CompareAsync()
+    {
+        var value = Environment.GetEnvironmentVariable("ELYCAST_DIAGNOSTIC_COMPARE");
+        if (string.IsNullOrWhiteSpace(value)) return;
+        await Task.Delay(1500);
+        _compare.SetEnabled(true);
+        if (double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var split))
+        {
+            _compare.SetSplit(split);
+            DebugConsole.Info($"Diagnostic before/after: divider at {split:0.00}.");
+            await SnapshotAsync("compare");
+            return;
+        }
+        if (value == "steps")
+        {
+            // Fixed divider positions, 4 s apart, for external captures.
+            var positions = (Environment.GetEnvironmentVariable("ELYCAST_DIAGNOSTIC_COMPARE_STEPS") ?? "0,0.35,1")
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            for (var i = 0; i < positions.Length; i++)
+            {
+                if (!double.TryParse(positions[i], NumberStyles.Float, CultureInfo.InvariantCulture, out var position)) continue;
+                _compare.SetSplit(position);
+                DebugConsole.Info($"Diagnostic before/after step {i}: divider at {positions[i]}.");
+                await SnapshotAsync("step" + i);
+                await Task.Delay(1500);
+            }
+            DebugConsole.Info("Diagnostic before/after steps done.");
+            return;
+        }
+        if (value != "sweep") return;
+        await Task.Delay(1500);
+        var stopwatch = new Stopwatch();
+        double worst = 0, total = 0;
+        const int steps = 120;
+        for (var i = 0; i <= steps; i++)
+        {
+            stopwatch.Restart();
+            _compare.SetSplit(0.1 + 0.8 * i / steps);
+            stopwatch.Stop();
+            total += stopwatch.Elapsed.TotalMilliseconds;
+            worst = Math.Max(worst, stopwatch.Elapsed.TotalMilliseconds);
+            await Task.Delay(16);
+        }
+        DebugConsole.Info(string.Create(CultureInfo.InvariantCulture,
+            $"Diagnostic before/after sweep: {steps + 1} divider moves, {total / (steps + 1):0.00} ms average, {worst:0.00} ms worst."));
+        _compare.SetSplit(0.5);
+    }
+
+    // ELYCAST_DIAGNOSTIC_SNAPSHOT=<folder>: what mpv renders (with the
+    // comparison) and the WPF overlay, without reading the screen.
+    private async Task SnapshotAsync(string name)
+    {
+        var folder = Environment.GetEnvironmentVariable("ELYCAST_DIAGNOSTIC_SNAPSHOT");
+        if (string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)) return;
+        await Task.Delay(3000);
+        var mpvOk = _session.Backend is MpvHwndBackend mpv && mpv.Screenshot(Path.Combine(folder, name + "-mpv.png"), "window");
+        var overlayOk = _compare.SaveOverlaySnapshot(Path.Combine(folder, name + "-overlay.png"));
+        DebugConsole.Info($"Diagnostic snapshot '{name}': mpv={mpvOk}, overlay={overlayOk}.");
     }
 
     private async Task ElySoundSweepAsync()

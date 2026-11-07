@@ -42,13 +42,15 @@ internal sealed class PlayerConsoleCommands
     private readonly Action<string> _setSearchText;
     private readonly Func<int> _readVolume;
     private readonly Action<int> _writeVolume;
+    private readonly CompareController _compare;
 
     public PlayerConsoleCommands(Dispatcher dispatcher, PlaybackSession session, MediaLibrary library, IAppStateStore store,
         CatalogController catalog, PlaybackController playback, ConnectionController connection, SettingsController settings,
         UpscalingPanel upscaling, ElyColorPanel elyColor, ElySoundPanel elySound, ElyFlowPanel elyFlow, MagpiePanel magpie,
         WindowChromeController chrome, Action<int> zap, Action<Visibility> setWindowVisibility, Action<string> setSearchText,
-        Func<int> readVolume, Action<int> writeVolume)
+        Func<int> readVolume, Action<int> writeVolume, CompareController compare)
     {
+        _compare = compare;
         _dispatcher = dispatcher;
         _session = session;
         _library = library;
@@ -115,6 +117,23 @@ internal sealed class PlayerConsoleCommands
             var on = args.FirstOrDefault()?.ToLowerInvariant() != "off";
             Ui(() => _playback.SetStatsVisible(on));
             return $"Statistics {(on ? "enabled" : "disabled")}.";
+        });
+        DebugConsole.RegisterCommand("compare", "compare on | off | <0-1> - before/after comparison (divider position)", args =>
+        {
+            var arg = args.FirstOrDefault()?.ToLowerInvariant();
+            return Ui(() =>
+            {
+                if (arg is null) _compare.Toggle();
+                else if (arg is "on") _compare.SetEnabled(true);
+                else if (arg is "off") _compare.SetEnabled(false);
+                else if (double.TryParse(arg, NumberStyles.Float, CultureInfo.InvariantCulture, out var split))
+                {
+                    _compare.SetEnabled(true);
+                    _compare.SetSplit(split);
+                }
+                else return "Usage: compare on | off | <0-1>";
+                return _compare.IsEnabled ? "Before/after comparison on." : "Before/after comparison off.";
+            });
         });
         DebugConsole.RegisterCommand("mpv", "mpv <property> [value] - read/write an mpv property (for example: mpv vf)", args =>
         {

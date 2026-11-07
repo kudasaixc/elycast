@@ -12,7 +12,7 @@ namespace Elysium_Cast_IPTV.Services.Video;
 /// </summary>
 public static class ElyFlowRendererInterop
 {
-    public const uint RequiredAbiVersion = 10;
+    public const uint RequiredAbiVersion = 11;
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Ansi)]
     public struct RendererState
     {
@@ -75,6 +75,8 @@ public static class ElyFlowRendererInterop
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void ConfigureFrucFn(int enable);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    private delegate void ConfigureCompareFn(int enable, float split, float displayAspect);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate int GetStateFn(ref RendererState state);
     [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
     private delegate void DestroyFn();
@@ -87,6 +89,7 @@ public static class ElyFlowRendererInterop
     private static SetSourceFpsFn? _setSourceFps;
     private static ConfigureVsrFn? _configureVsr;
     private static ConfigureFrucFn? _configureFruc;
+    private static ConfigureCompareFn? _configureCompare;
     private static GetStateFn? _getState;
     private static DestroyFn? _destroy;
     private static string _loadError = "";
@@ -143,6 +146,13 @@ public static class ElyFlowRendererInterop
         _configureFruc?.Invoke(enable ? 1 : 0);
     }
 
+    /// <summary>Before/after comparison: keeps RTX VSR and FRUC on the "after" side only.</summary>
+    public static void ConfigureCompare(bool enable, float split, float displayAspect)
+    {
+        EnsureLoaded();
+        _configureCompare?.Invoke(enable ? 1 : 0, split, displayAspect);
+    }
+
     public static void Destroy()
     {
         EnsureLoaded();
@@ -182,18 +192,19 @@ public static class ElyFlowRendererInterop
                 _setSourceFps = GetDelegate<SetSourceFpsFn>(module, "ElyFlowRenderer_SetSourceFps");
                 _configureVsr = GetDelegate<ConfigureVsrFn>(module, "ElyFlowRenderer_ConfigureVsr");
                 _configureFruc = GetDelegate<ConfigureFrucFn>(module, "ElyFlowRenderer_ConfigureFruc");
+                _configureCompare = GetDelegate<ConfigureCompareFn>(module, "ElyFlowRenderer_ConfigureCompare");
                 _getState = GetDelegate<GetStateFn>(module, "ElyFlowRenderer_GetState");
                 _destroy = GetDelegate<DestroyFn>(module, "ElyFlowRenderer_Destroy");
                 var abiVersion = _getAbiVersion?.Invoke() ?? 0;
                 if (abiVersion == RequiredAbiVersion && _create != null && _setSourceFps != null && _configureVsr != null &&
-                    _configureFruc != null && _getState != null && _destroy != null && _preflight != null)
+                    _configureFruc != null && _configureCompare != null && _getState != null && _destroy != null && _preflight != null)
                 {
                     DebugConsole.Info("ELYCORE: native renderer loaded -> " + path);
                     return;
                 }
 
                 _preflight = null; _getAbiVersion = null; _create = null; _setSourceFps = null; _configureVsr = null;
-                _configureFruc = null; _getState = null; _destroy = null;
+                _configureFruc = null; _configureCompare = null; _getState = null; _destroy = null;
                 _loadError = abiVersion switch
                 {
                     0 => path + $" -> ELYCORE ABI missing (DLL predates ABI v{RequiredAbiVersion}).",

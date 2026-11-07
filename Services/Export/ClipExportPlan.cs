@@ -32,7 +32,18 @@ public sealed record ClipExportRequest(
     string? AudioTrackId = null,
     string? SubtitleTrackId = null,
     ClipCodec Codec = ClipCodec.Av1,
-    ClipWatermarkPosition Watermark = ClipWatermarkPosition.BottomRight);
+    ClipWatermarkPosition Watermark = ClipWatermarkPosition.BottomRight,
+    ClipCompareExport? Compare = null);
+
+/// <summary>
+/// Before/after export: the source left of the middle, ElyCast right of it,
+/// and two zoom insets of one region. The generated shader files and the
+/// optional label strip (PNG of the full output width, drawn at
+/// <see cref="LabelsY"/>) are prepared by the caller; <see cref="Parameters"/>
+/// carries the source matrix and the zoom.
+/// </summary>
+public sealed record ClipCompareExport(string CaptureShader, string OverlayShader, CompareParameters Parameters,
+    string? LabelsFile = null, int LabelsY = 0);
 
 /// <summary>
 /// WPF-free policy of the clip export: output geometry, default resolution,
@@ -124,8 +135,8 @@ public static class ClipExportPlanner
         return true;
     }
 
-    /// <summary>A unique, filesystem-safe "Title 18-00 to 21-00 1080p.mp4" path.</summary>
-    public static string OutputPath(string folder, string title, double? start, double? end, int height)
+    /// <summary>A unique, filesystem-safe "Title 18-00 to 21-00 1080p.mp4" path (optional suffix before the extension).</summary>
+    public static string OutputPath(string folder, string title, double? start, double? end, int height, string? suffix = null)
     {
         var invalid = Path.GetInvalidFileNameChars();
         var clean = new string((title ?? "").Select(c => invalid.Contains(c) ? ' ' : c).ToArray()).Trim();
@@ -135,7 +146,7 @@ public static class ClipExportPlanner
         var range = start is { } s && end is { } e
             ? $" {FormatTime(s).Replace(':', '-')} to {FormatTime(e).Replace(':', '-')}"
             : " " + DateTime.Now.ToString("yyyy-MM-dd HH-mm-ss", CultureInfo.InvariantCulture);
-        var stem = $"{clean}{range} {height}p";
+        var stem = $"{clean}{range} {height}p" + (string.IsNullOrWhiteSpace(suffix) ? "" : " " + suffix.Trim());
         var path = Path.Combine(folder, stem + ".mp4");
         for (var i = 2; File.Exists(path); i++)
             path = Path.Combine(folder, $"{stem} ({i}).mp4");
@@ -195,11 +206,24 @@ public static class ClipExportPlanner
         Set("profile", "gpu-hq");
         Set("cscale", "ewa_lanczossoft");
         Set("dscale", "mitchell");
-        Set("deband", "yes");
+        var compare = request.Compare;
+        // Comparison: mpv's deband moves into the capture shader (the
+        // "before" side must not be debanded) and linear-light scaling stays
+        // off so both sides are composited in the same gamma space.
+        Set("deband", compare == null ? "yes" : "no");
         var method = settings.UpscaleMethod;
         foreach (var (name, value) in ShaderCatalog.DebandOptions(settings.VideoEffects)) Set(name, value);
         var chain = ShaderCatalog.ChainFor(method, settings.UpscaleSharpen, settings.VideoEffects)
             .Select(ShaderCatalog.PathFor).Where(File.Exists).Select(p => p.Replace('\\', '/'));
+        if (compare != null)
+        {
+            chain = new[] { compare.CaptureShader }.Concat(chain).Append(compare.OverlayShader)
+                .Select(p => p.Replace('\\', '/'));
+            Set("linear-downscaling", "no");
+            Set("linear-upscaling", "no");
+            Set("sigmoid-upscaling", "no");
+            Set("glsl-shader-opts", CompareShader.Options(compare.Parameters));
+        }
         Set("glsl-shaders", string.Join(";", chain));
         // "none" maps to bilinear on screen to save GPU; an export is offline,
         // so keep a clean neutral scaler instead of a blurry one.
@@ -217,7 +241,10 @@ public static class ClipExportPlanner
         // playable everywhere (vf=gpu otherwise emits 4:4:4).
         // The watermark is composited on the final RGB frame, before the 4:2:0
         // conversion, so it is never resampled by the upscalers.
-        var watermark = WatermarkGraph(WatermarkFile, request.OutputWidth, request.OutputHeight, request.Watermark);
+        var watermark = compare?.LabelsFile is { } labels
+            ? LabelsGraph(labels, compare.LabelsY) +
+              WatermarkGraph(WatermarkFile, request.OutputWidth, request.OutputHeight, request.Watermark, input: "labelled")
+            : WatermarkGraph(WatermarkFile, request.OutputWidth, request.OutputHeight, request.Watermark);
         Set("vf", string.Create(CultureInfo.InvariantCulture,
             $"gpu=w={request.OutputWidth}:h={request.OutputHeight},lavfi=graph=%{System.Text.Encoding.UTF8.GetByteCount(watermark)}%{watermark},format={(IsTenBit(encoder) ? "yuv420p10" : "yuv420p")}"));
 
@@ -258,22 +285,44 @@ public static class ClipExportPlanner
     /// 720p and in 4K, clear of the picture edge), 60% opacity, and a soft
     /// dark shadow so the white logo stays legible on bright scenes.
     /// </summary>
-    public static string WatermarkGraph(string logoPath, int width, int height, ClipWatermarkPosition position)
+    public static string WatermarkGraph(string logoPath, int width, int height, ClipWatermarkPosition position, string input = "in")
     {
         var logoWidth = Math.Max(48, (int)Math.Round(width * 0.14) & ~1);
         var margin = Math.Max(8, (int)Math.Round(height * 0.03));
         var x = position is ClipWatermarkPosition.TopLeft or ClipWatermarkPosition.BottomLeft ? $"{margin}" : $"W-w-{margin}";
         var y = position is ClipWatermarkPosition.TopLeft or ClipWatermarkPosition.TopRight ? $"{margin}" : $"H-h-{margin}";
         var shadow = Math.Max(1, height / 540);
-        // Filter arguments: quoted at graph level, ':' escaped at option level.
-        var file = "'" + logoPath.Replace('\\', '/').Replace(":", "\\:") + "'";
+        var file = GraphPath(logoPath);
         return string.Create(CultureInfo.InvariantCulture,
             $"movie={file},format=rgba,scale={logoWidth}:-1,split[logo][shade];" +
             $"[shade]colorchannelmixer=rr=0:gg=0:bb=0:aa=0.35,boxblur={shadow * 2}:1[shadow];" +
             $"[logo]colorchannelmixer=aa=0.6[mark];" +
-            $"[in][shadow]overlay=x={x}+{shadow}:y={y}+{shadow}[shaded];" +
+            $"[{input}][shadow]overlay=x={x}+{shadow}:y={y}+{shadow}[shaded];" +
             $"[shaded][mark]overlay=x={x}:y={y}[out]");
     }
+
+    /// <summary>The comparison's label strip, composited before the watermark (graph prefix ending in [labelled]).</summary>
+    public static string LabelsGraph(string labelsPath, int y) => string.Create(CultureInfo.InvariantCulture,
+        $"movie={GraphPath(labelsPath)},format=rgba[labels];[in][labels]overlay=x=0:y={Math.Max(0, y)}[labelled];");
+
+    /// <summary>
+    /// Zoom of a before/after export: insets of 30% of the width on the half
+    /// of the frame the zoomed region is not in (the labels take the other
+    /// edge), divider and borders of 2 px at 1080p, scaled with the height.
+    /// </summary>
+    public static CompareZoom CompareZoomFor(double x, double y, double factor, int outputHeight) =>
+        new(Math.Clamp(x, 0, 1), Math.Clamp(y, 0, 1), Math.Clamp(factor, 1, 8), 0.30,
+            InsetsTop: y > 0.5, LinePixels: Math.Max(2, Math.Round(outputHeight / 540.0)));
+
+    /// <summary>Top edge of the label strip: opposite to the insets, 4% of the height from the frame edge.</summary>
+    public static int CompareLabelsY(CompareZoom zoom, int outputHeight, int stripHeight)
+    {
+        var margin = (int)Math.Round(outputHeight * 0.04);
+        return zoom.InsetsTop ? Math.Max(0, outputHeight - margin - stripHeight) : margin;
+    }
+
+    // Filter arguments: quoted at graph level, ':' escaped at option level.
+    private static string GraphPath(string path) => "'" + path.Replace('\\', '/').Replace(":", "\\:") + "'";
 
     public static string EncoderOptions(string encoder, ClipQuality quality)
     {

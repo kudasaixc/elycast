@@ -746,6 +746,34 @@
                                     </StackPanel>
                                 </Border>
 
+                                <!-- ===== BEFORE / AFTER =====
+                                     Divider over the displayed picture (CompareController). mpv and
+                                     ELYCORE split the picture itself; this layer only draws the line,
+                                     the draggable grip and the labels. -->
+                                <Canvas x:Name="CompareLayer" Visibility="Collapsed" ClipToBounds="True">
+                                    <Border x:Name="CompareLine" Width="2" Background="White" Opacity="0.92" IsHitTestVisible="False">
+                                        <Border.Effect><DropShadowEffect Color="{StaticResource ShadowColor}" BlurRadius="8" ShadowDepth="0" Opacity="0.9"/></Border.Effect>
+                                    </Border>
+                                    <Grid x:Name="CompareGrip" Background="Transparent" Cursor="SizeWE"
+                                          MouseLeftButtonDown="CompareGrip_MouseLeftButtonDown" MouseMove="CompareGrip_MouseMove"
+                                          MouseLeftButtonUp="CompareGrip_MouseLeftButtonUp" LostMouseCapture="CompareGrip_LostMouseCapture">
+                                        <Border Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                Background="{StaticResource Black79Brush}" BorderBrush="White" BorderThickness="2">
+                                            <Border.Effect><DropShadowEffect Color="{StaticResource ShadowColor}" BlurRadius="16" ShadowDepth="0" Opacity="0.9"/></Border.Effect>
+                                            <Path Data="M 6,1 L 1,6 L 6,11 M 14,1 L 19,6 L 14,11" Stroke="White" StrokeThickness="1.8"
+                                                  StrokeLineJoin="Round" Stretch="Uniform" Width="18" Height="11"/>
+                                        </Border>
+                                    </Grid>
+                                    <Border x:Name="CompareBeforeLabel" CornerRadius="7" Padding="10,5" IsHitTestVisible="False"
+                                            Background="{StaticResource Black79Brush}">
+                                        <TextBlock Text="BEFORE" FontSize="12" FontWeight="Bold" Foreground="White"/>
+                                    </Border>
+                                    <Border x:Name="CompareAfterLabel" CornerRadius="7" Padding="10,5" IsHitTestVisible="False"
+                                            Background="{StaticResource Black79Brush}">
+                                        <TextBlock Text="AFTER · ELYCAST" FontSize="12" FontWeight="Bold" Foreground="{DynamicResource AccentSoftBrush}"/>
+                                    </Border>
+                                </Canvas>
+
                                 <!-- ===== OSD (auto-hide) ===== -->
                                 <Grid x:Name="Osd" Opacity="0" IsHitTestVisible="False">
                                     <!-- top : title -->
@@ -891,6 +919,11 @@
                                                             Click="UpscalerBtn_Click" ToolTip="Enable external Magpie / FSR upscaling">
                                                         <TextBlock Text="FSR" FontSize="10" FontWeight="Bold" Foreground="White"/>
                                                     </Button>
+                                                    <Button x:Name="CompareBtn" Style="{StaticResource IconButton}" Margin="0,0,12,0"
+                                                            Click="CompareBtn_Click" ToolTip="Compare with and without the ElyCast enhancements" Visibility="Collapsed">
+                                                        <Path x:Name="CompareBtnIcon" Data="M 1,3 L 15,3 L 15,13 L 1,13 Z M 8,0 L 8,16"
+                                                              Stroke="{DynamicResource TextBrush}" StrokeThickness="1.4" Stretch="Uniform" Width="16" Height="16"/>
+                                                    </Button>
                                                     <Button x:Name="ClipBtn" Style="{StaticResource IconButton}" Margin="0,0,12,0"
                                                             Click="ClipBtn_Click" ToolTip="Export a clip with ElyCast enhancements" Visibility="Collapsed">
                                                         <Path Data="M 3,3 A 2,2 0 1 1 3,7 A 2,2 0 1 1 3,3 Z M 3,9 A 2,2 0 1 1 3,13 A 2,2 0 1 1 3,9 Z M 4.6,6.2 L 14,12 M 4.6,9.8 L 14,4"
@@ -956,6 +989,7 @@
                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,76,16,0"
                                         Padding="18,16" CornerRadius="14" Cursor="Arrow"
                                         Background="{DynamicResource PanelBrush}" BorderBrush="{DynamicResource CardStroke}" BorderThickness="1">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel>
                                         <Grid>
                                             <TextBlock Text="EXPORT CLIP" FontSize="11" FontWeight="Bold" VerticalAlignment="Center"
@@ -1036,6 +1070,34 @@
                                         </ComboBox>
                                         <ComboBox x:Name="ClipSubtitleCombo" Height="32" Margin="0,8,0,0" Visibility="Collapsed"
                                                   Style="{StaticResource FieldCombo}" ToolTip="Subtitles burned into the clip"/>
+                                        <CheckBox x:Name="ClipCompareSwitch" Style="{StaticResource Switch}" Margin="0,10,0,0"
+                                                  Content="Before/after comparison" Click="ClipCompare_Changed"/>
+                                        <StackPanel x:Name="ClipComparePanel" Visibility="Collapsed">
+                                            <TextBlock FontSize="11" TextWrapping="Wrap" Foreground="{DynamicResource MutedBrush}"
+                                                       Text="Split screen: the source on the left, ElyCast on the right, with two zooms on the same area."/>
+                                            <Grid x:Name="ClipZoomFrame" Margin="0,8,0,0" Height="170" Cursor="Cross" ClipToBounds="True"
+                                                  Background="{StaticResource Black80Brush}" MouseLeftButtonDown="ClipZoomFrame_MouseLeftButtonDown">
+                                                <Image x:Name="ClipZoomPreview" Stretch="Fill" RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                <Canvas IsHitTestVisible="False">
+                                                    <Border x:Name="ClipZoomMarker" BorderBrush="White" BorderThickness="2" Visibility="Collapsed">
+                                                        <Border.Effect><DropShadowEffect Color="{StaticResource ShadowColor}" BlurRadius="6" ShadowDepth="0" Opacity="0.9"/></Border.Effect>
+                                                    </Border>
+                                                </Canvas>
+                                            </Grid>
+                                            <Grid Margin="0,8,0,0">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <ComboBox x:Name="ClipZoomCombo" Height="32" Style="{StaticResource FieldCombo}"
+                                                          ToolTip="Magnification of the zoomed area" SelectionChanged="ClipZoom_Changed"/>
+                                                <Button Grid.Column="1" Margin="8,0,0,0" Height="32" Padding="12,0" FontSize="12"
+                                                        Style="{StaticResource GhostButton}" Content="Auto" Click="ClipZoomAuto_Click"
+                                                        ToolTip="Pick the most detailed area of the current picture"/>
+                                            </Grid>
+                                            <TextBlock Margin="0,6,0,0" FontSize="10" TextWrapping="Wrap" Foreground="{DynamicResource FaintBrush}"
+                                                       Text="Click the picture to choose the zoomed area."/>
+                                        </StackPanel>
                                         <TextBlock x:Name="ClipPipelineText" Margin="0,10,0,0" FontSize="11" TextWrapping="Wrap"
                                                    Foreground="{DynamicResource AccentSoftBrush}"/>
                                         <TextBlock Margin="0,4,0,0" FontSize="10" TextWrapping="Wrap" Foreground="{DynamicResource FaintBrush}"
@@ -1060,6 +1122,7 @@
                                                     Content="Show file" Click="ClipOpenFolder_Click"/>
                                         </Grid>
                                     </StackPanel>
+                                    </ScrollViewer>
                                 </Border>
 
                                 <Button x:Name="CloseOverlayBtn" Visibility="Collapsed"

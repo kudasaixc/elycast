@@ -326,6 +326,18 @@ namespace
         std::atomic<uint32_t> sourceWidthHint{ 0 };
         std::atomic<uint32_t> sourceHeightHint{ 0 };
 
+        // Before/after comparison (see ElyFlowRenderer_ConfigureCompare).
+        std::atomic<bool> compareWanted{ false };
+        std::atomic<float> compareSplit{ 0.5f };
+        std::atomic<float> compareAspect{ 0.0f };
+        ID3D11VertexShader* compareVs = nullptr;
+        ID3D11PixelShader* comparePs = nullptr;
+        ID3D11SamplerState* compareSampler = nullptr;
+        ID3D11RasterizerState* compareRaster = nullptr;
+        ID3D11ShaderResourceView* compareSourceSrv = nullptr; // renderTarget (source size)
+        ID3D11RenderTargetView* compareTargetRtv = nullptr;   // vsrResult (window size)
+        bool compareShadersFailed = false;
+
         std::thread thread;
         HANDLE wakeEvent = nullptr;
         HANDLE waitTimer = nullptr;
@@ -468,6 +480,9 @@ namespace
 
     void ReleaseVsrResources(Renderer& r)
     {
+        // Views onto renderTarget/vsrResult: released before both textures.
+        SafeRelease(r.compareSourceSrv);
+        SafeRelease(r.compareTargetRtv);
         SafeRelease(r.convVs);
         SafeRelease(r.convPsLuma);
         SafeRelease(r.convPsChroma);
@@ -1024,6 +1039,141 @@ float2 PsChroma(VSOut i) : SV_Target
         return true;
     }
 
+    // Main-device pipeline of the comparison's "before" side under RTX VSR:
+    // a full-screen triangle sampling mpv's source-size frame bilinearly.
+    bool EnsureCompareResources(Renderer& r)
+    {
+        if (r.compareShadersFailed) return false;
+        if (!r.compareVs)
+        {
+            static constexpr char source[] = R"hlsl(
+struct VSOut { float4 pos : SV_Position; float2 uv : TEXCOORD0; };
+VSOut VsMain(uint id : SV_VertexID)
+{
+    VSOut o;
+    float2 t = float2((id << 1) & 2, id & 2);
+    o.pos = float4(t.x * 2.0 - 1.0, 1.0 - t.y * 2.0, 0.0, 1.0);
+    o.uv = t;
+    return o;
+}
+Texture2D srcTex : register(t0);
+SamplerState smp : register(s0);
+float4 PsMain(VSOut i) : SV_Target
+{
+    return float4(srcTex.Sample(smp, i.uv).rgb, 1.0);
+}
+)hlsl";
+            ID3DBlob* vsCode = nullptr;
+            ID3DBlob* psCode = nullptr;
+            HRESULT hr = D3DCompile(source, sizeof(source) - 1, "ElyCastCompare", nullptr, nullptr,
+                "VsMain", "vs_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &vsCode, nullptr);
+            if (SUCCEEDED(hr))
+                hr = D3DCompile(source, sizeof(source) - 1, "ElyCastCompare", nullptr, nullptr,
+                    "PsMain", "ps_5_0", D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &psCode, nullptr);
+            if (SUCCEEDED(hr))
+                hr = r.device->CreateVertexShader(vsCode->GetBufferPointer(), vsCode->GetBufferSize(), nullptr, &r.compareVs);
+            if (SUCCEEDED(hr))
+                hr = r.device->CreatePixelShader(psCode->GetBufferPointer(), psCode->GetBufferSize(), nullptr, &r.comparePs);
+            SafeRelease(vsCode);
+            SafeRelease(psCode);
+
+            D3D11_SAMPLER_DESC sampler{};
+            sampler.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
+            sampler.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sampler.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sampler.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+            sampler.MaxLOD = D3D11_FLOAT32_MAX;
+            if (SUCCEEDED(hr)) hr = r.device->CreateSamplerState(&sampler, &r.compareSampler);
+
+            D3D11_RASTERIZER_DESC raster{};
+            raster.FillMode = D3D11_FILL_SOLID;
+            raster.CullMode = D3D11_CULL_NONE;
+            raster.DepthClipEnable = TRUE;
+            raster.ScissorEnable = TRUE;
+            if (SUCCEEDED(hr)) hr = r.device->CreateRasterizerState(&raster, &r.compareRaster);
+            if (FAILED(hr))
+            {
+                r.compareShadersFailed = true;
+                SafeRelease(r.compareVs);
+                SafeRelease(r.comparePs);
+                SafeRelease(r.compareSampler);
+                SafeRelease(r.compareRaster);
+                r.SetMessage("Before/after comparison: D3D11 shader setup failed; the VSR side covers the whole picture.");
+                return false;
+            }
+        }
+        if (!r.compareSourceSrv &&
+            FAILED(r.device->CreateShaderResourceView(r.renderTarget, nullptr, &r.compareSourceSrv)))
+            return false;
+        if (!r.compareTargetRtv &&
+            FAILED(r.device->CreateRenderTargetView(r.vsrResult, nullptr, &r.compareTargetRtv)))
+            return false;
+        return true;
+    }
+
+    // RTX VSR composes the whole picture; the comparison's "before" side is
+    // redrawn from mpv's source-size frame (already split by mpv's shader)
+    // with plain bilinear scaling, so VSR only shows on the "after" side.
+    void ComposeCompareBefore(Renderer& r)
+    {
+        if (!r.vsrResult || !r.renderTarget || !EnsureCompareResources(r)) return;
+        const float split = std::clamp(r.compareSplit.load(), 0.0f, 1.0f);
+        const auto splitWidth = static_cast<LONG>(std::lround(split * r.vsrContentWidth));
+        if (splitWidth <= 0) return;
+
+        ID3D11DeviceContext* context = r.context;
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        context->VSSetShader(r.compareVs, nullptr, 0);
+        context->PSSetShader(r.comparePs, nullptr, 0);
+        context->PSSetSamplers(0, 1, &r.compareSampler);
+        context->PSSetShaderResources(0, 1, &r.compareSourceSrv);
+        context->RSSetState(r.compareRaster);
+        context->OMSetBlendState(nullptr, nullptr, 0xFFFFFFFF);
+        context->OMSetDepthStencilState(nullptr, 0);
+        const D3D11_VIEWPORT viewport{
+            static_cast<float>(r.vsrDestOffsetX), static_cast<float>(r.vsrDestOffsetY),
+            static_cast<float>(r.vsrContentWidth), static_cast<float>(r.vsrContentHeight), 0.0f, 1.0f };
+        context->RSSetViewports(1, &viewport);
+        const D3D11_RECT scissor{
+            static_cast<LONG>(r.vsrDestOffsetX), static_cast<LONG>(r.vsrDestOffsetY),
+            static_cast<LONG>(r.vsrDestOffsetX) + splitWidth,
+            static_cast<LONG>(r.vsrDestOffsetY + r.vsrContentHeight) };
+        context->RSSetScissorRects(1, &scissor);
+        context->OMSetRenderTargets(1, &r.compareTargetRtv, nullptr);
+        context->Draw(3, 0);
+
+        ID3D11ShaderResourceView* nullSrv = nullptr;
+        context->PSSetShaderResources(0, 1, &nullSrv);
+        ID3D11RenderTargetView* nullRtv = nullptr;
+        context->OMSetRenderTargets(1, &nullRtv, nullptr);
+        context->RSSetState(nullptr);
+    }
+
+    // Window-space x of the divider (letterbox-aware), for the FRUC hold.
+    uint32_t CompareSplitPixel(Renderer& r, uint32_t w, uint32_t h)
+    {
+        const float split = std::clamp(r.compareSplit.load(), 0.0f, 1.0f);
+        double left = 0.0;
+        double width = w;
+        if (r.vsrActive && r.vsrContentWidth > 0)
+        {
+            left = r.vsrDestOffsetX;
+            width = r.vsrContentWidth;
+        }
+        else
+        {
+            const double aspect = r.compareAspect.load();
+            if (aspect > 0.0 && h > 0 && w / static_cast<double>(h) > aspect)
+            {
+                width = h * aspect;
+                left = (w - width) / 2.0;
+            }
+        }
+        const long x = std::lround(left + split * width);
+        return static_cast<uint32_t>(std::clamp(x, 0L, static_cast<long>(w)));
+    }
+
     void ReleaseTargets(Renderer& r)
     {
         // NvOFFRUC keeps registrations for these COM resources. Unregister
@@ -1549,6 +1699,8 @@ float2 PsChroma(VSOut i) : SV_Target
                     continue;
                 }
                 processedTexture = r.vsrResult;
+                if (r.compareWanted.load())
+                    ComposeCompareBefore(r);
                 {
                     std::lock_guard lock(r.stateMutex);
                     r.state.videoProcessorFrames++;
@@ -1651,6 +1803,17 @@ float2 PsChroma(VSOut i) : SV_Target
 
             if (interpolatedReady)
             {
+                // Comparison: the "before" side never shows generated frames;
+                // it keeps the real previous frame until the next real one.
+                if (r.compareWanted.load())
+                {
+                    const uint32_t splitX = CompareSplitPixel(r, w, h);
+                    if (splitX > 0)
+                    {
+                        const D3D11_BOX box{ 0, 0, 0, splitX, h, 1 };
+                        r.context->CopySubresourceRegion(r.interpolated, 0, 0, 0, 0, r.previous, 0, &box);
+                    }
+                }
                 // Interpolated frame sits temporally between previous and
                 // current: present it first, then the real frame half an
                 // interval later - doubles the displayed rate.
@@ -1693,6 +1856,10 @@ float2 PsChroma(VSOut i) : SV_Target
             r.renderContext = nullptr;
         }
         ReleaseTargets(r);
+        SafeRelease(r.compareVs);
+        SafeRelease(r.comparePs);
+        SafeRelease(r.compareSampler);
+        SafeRelease(r.compareRaster);
         if (r.interopDevice && r.api.DXCloseDeviceNV) { r.api.DXCloseDeviceNV(r.interopDevice); r.interopDevice = nullptr; }
         r.gl.Destroy();
         SafeRelease(r.fence);
@@ -1842,6 +2009,16 @@ void ElyFlowRenderer_ConfigureFruc(int32_t enable)
     std::lock_guard lock(g_rendererMutex);
     if (!g_renderer) return;
     g_renderer->frucWanted.store(enable != 0);
+    if (g_renderer->wakeEvent) SetEvent(g_renderer->wakeEvent);
+}
+
+void ElyFlowRenderer_ConfigureCompare(int32_t enable, float split, float displayAspect)
+{
+    std::lock_guard lock(g_rendererMutex);
+    if (!g_renderer) return;
+    g_renderer->compareSplit.store(std::isfinite(split) ? std::clamp(split, 0.0f, 1.0f) : 0.5f);
+    g_renderer->compareAspect.store(std::isfinite(displayAspect) && displayAspect > 0.0f ? displayAspect : 0.0f);
+    g_renderer->compareWanted.store(enable != 0);
     if (g_renderer->wakeEvent) SetEvent(g_renderer->wakeEvent);
 }
 

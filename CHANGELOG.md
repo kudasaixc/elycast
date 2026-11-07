@@ -8,6 +8,8 @@ All notable ElyCast changes are documented here. This project follows
 
 ### Added
 
+- **Before/after comparison** in the player: the split-screen button of the OSD shows the source as a basic player displays it on the left of a draggable divider, and the picture with every active ElyCast enhancement on the right: upscaling shaders and image effects, ELYCOLOR, deband, RTX VSR and ELYFLOW frame generation (the "before" side keeps the real frames). Works on every mpv engine (ELYCORE, RTX SDK, mpv GPU) and follows the divider live, paused or playing.
+- **Before/after clip export**: the export card can split the clip at the middle (source left, ElyCast right) with two zoom insets of the same area to show the gain in sharpness. The zoomed area is picked automatically on the most detailed part of the current picture or by a click on the preview; magnification ×2, ×3 or ×4.
 - Exported clips carry a discreet ElyCast logo watermark (with a margin and a light shadow), placed in the corner of your choice. It is part of every export and cannot be turned off.
 - Image effects that stack on any upscaling method, on screen and in exported clips: sharp colours (KrigBilateral chroma), darker lines, thinner lines, adaptive sharpening, vibrance and anime deband (Settings > Upscaling).
 - **ELYCOLOR Anime Ultra** and **ELYCOLOR Anime Eco+** profiles. Measured on an RTX 4050 Laptop with a 1080p anime in fullscreen: Anime Eco+ costs about the same as Anime4K Fast alone (9.6 W), Anime Ultra about 1 W more.

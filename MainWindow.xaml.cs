@@ -30,6 +30,7 @@ public partial class MainWindow : Window
     private readonly MusicLibraryController _music;
     private readonly ConnectionController _connection;
     private readonly ClipExportController _clip;
+    private readonly CompareController _compare;
     private readonly UpscalingPanel _upscaling;
     private readonly ElyColorPanel _elyColor;
     private readonly ElySoundPanel _elySound;
@@ -74,6 +75,7 @@ public partial class MainWindow : Window
         _music = new MusicLibraryController(this, vm, session, services.Library, services.Queue, store, _playback, _osd,
             _catalog, services.LocalLibrary, gate);
         _clip = new ClipExportController(this, session, services.Library, store, services.Shaders, services.ClipExporter, _playback);
+        _compare = new CompareController(this, session, services.Pipeline, _playback);
         _connection = new ConnectionController(this, vm, session, services.Library, store, services.Profiles, _playback, _catalog, _music, _overlay);
         _upscaling = new UpscalingPanel(this, session, store, services.Pipeline, gate);
         _elyColor = new ElyColorPanel(this, session, store, services.Pipeline, gate, _backendHost, _upscaling);
@@ -87,8 +89,8 @@ public partial class MainWindow : Window
         _console = new PlayerConsoleCommands(Dispatcher, session, services.Library, store, _catalog, _playback, _connection,
             _settings, _upscaling, _elyColor, _elySound, _elyFlow, _magpie, _chrome, Zap,
             visibility => Visibility = visibility, text => SearchBox.Text = text,
-            () => (int)VolumeSlider.Value, volume => VolumeSlider.Value = volume);
-        _diagnostics = new DiagnosticRunner(Dispatcher, session, _playback, _connection);
+            () => (int)VolumeSlider.Value, volume => VolumeSlider.Value = volume, _compare);
+        _diagnostics = new DiagnosticRunner(Dispatcher, session, _playback, _connection, _compare, _clip);
 
         _backendHost.Playing += _playback.OnBackendPlaying;
         _backendHost.Failed += _playback.OnBackendFailed;
@@ -179,7 +181,8 @@ public partial class MainWindow : Window
     private void OverlayRoot_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
         if (!_services.Session.HasMedia || _osd.IsPanelOpen) return;
-        if (IsInteractive(e.OriginalSource as DependencyObject) || _clip.Contains(e.OriginalSource as DependencyObject)) return;
+        if (IsInteractive(e.OriginalSource as DependencyObject) || _clip.Contains(e.OriginalSource as DependencyObject) ||
+            _compare.Contains(e.OriginalSource as DependencyObject)) return;
         if (!OsdController.IsInPlayPauseZone(e.GetPosition(OverlayRoot), OverlayRoot.ActualWidth, OverlayRoot.ActualHeight)) return;
         ClickToPause();
         e.Handled = true;
@@ -358,6 +361,11 @@ public partial class MainWindow : Window
 
     // ============ CLIP EXPORT ============
     private void ClipBtn_Click(object sender, RoutedEventArgs e) => _clip.Toggle();
+    private void CompareBtn_Click(object sender, RoutedEventArgs e) => _compare.Toggle();
+    private void CompareGrip_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => _compare.BeginDrag(e);
+    private void CompareGrip_MouseMove(object sender, MouseEventArgs e) => _compare.Drag(e);
+    private void CompareGrip_MouseLeftButtonUp(object sender, MouseButtonEventArgs e) => _compare.EndDrag(e);
+    private void CompareGrip_LostMouseCapture(object sender, MouseEventArgs e) => _compare.OnLostCapture();
     private void ClipClose_Click(object sender, RoutedEventArgs e) => _clip.Close();
     private void ClipMarkStart_Click(object sender, RoutedEventArgs e) => _clip.MarkStart();
     private void ClipMarkEnd_Click(object sender, RoutedEventArgs e) => _clip.MarkEnd();
@@ -367,6 +375,10 @@ public partial class MainWindow : Window
     private void ClipRecord_Click(object sender, RoutedEventArgs e) => _clip.ToggleRecording();
     private void ClipCancel_Click(object sender, RoutedEventArgs e) => _clip.Cancel();
     private void ClipOpenFolder_Click(object sender, RoutedEventArgs e) => _clip.OpenFolder();
+    private void ClipCompare_Changed(object sender, RoutedEventArgs e) => _clip.Compare.OnToggled();
+    private void ClipZoomFrame_MouseLeftButtonDown(object sender, MouseButtonEventArgs e) => _clip.Compare.PickZoomPoint(e);
+    private void ClipZoom_Changed(object sender, SelectionChangedEventArgs e) { if (_composed) _clip.Compare.OnZoomFactorChanged(); }
+    private void ClipZoomAuto_Click(object sender, RoutedEventArgs e) => AsyncExtensions.FireAndLog(_clip.Compare.AutoZoomAsync, "Clip export (zoom point)");
 
     // ============ SETTINGS ============
     private void Language_Changed(object sender, SelectionChangedEventArgs e) { if (_composed) _settings.OnLanguageChanged(); }

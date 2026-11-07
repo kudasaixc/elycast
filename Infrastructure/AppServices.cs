@@ -23,6 +23,7 @@ public static class AppServices
         services.AddSingleton<AudioQueue>(_ => new AudioQueue());
         services.AddSingleton<PlayerViewModel>();
         services.AddSingleton<ShaderInstaller>();
+        services.AddSingleton<CompareMode>();
         services.AddSingleton<VideoPipeline>();
         services.AddSingleton<LocalLibraryService>();
         services.AddSingleton<MagpieUpscalerService>();

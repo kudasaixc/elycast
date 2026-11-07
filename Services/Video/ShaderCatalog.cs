@@ -206,6 +206,7 @@ public static class ShaderCatalog
         foreach (var entry in glslShaders.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             var f = Path.GetFileName(entry.Trim());
+            if (CompareShader.IsCompareFile(f)) continue;
             var label =
                 f.StartsWith("Anime4K_Darken", StringComparison.OrdinalIgnoreCase) ? "Darker lines" :
                 f.StartsWith("Anime4K_Thin", StringComparison.OrdinalIgnoreCase) ? "Thinner lines" :
