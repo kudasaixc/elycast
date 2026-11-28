@@ -6,6 +6,8 @@ All notable ElyCast changes are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.5.2] - 2026-11-28
+
 ### Added
 
 - **Before/after comparison** in the player: the split-screen button of the OSD shows the source as a basic player displays it on the left of a draggable divider, and the picture with every active ElyCast enhancement on the right: upscaling shaders and image effects, ELYCOLOR, deband, RTX VSR and ELYFLOW frame generation (the "before" side keeps the real frames). Works on every mpv engine (ELYCORE, RTX SDK, mpv GPU) and follows the divider live, paused or playing.
@@ -28,6 +30,8 @@ All notable ElyCast changes are documented here. This project follows
 
 ### Fixed
 
+- Seek bar clicks and drags now seek to the intended position reliably.
+- RTX VSR playback now selects the NVIDIA adapter correctly on hybrid laptops, and shader upscaling follows the output size.
 - Clip export can no longer break because `watermark.png` is missing from an installation: the logo is embedded in `ElyCast.dll` and written to the per-user cache before each export.
 - `scripts/install.ps1` no longer deletes the development build (`bin`, `artifacts\Release`) of the checkout, and never after a failed install. Pass `-RemoveBuildOutput` to opt in after a successful install.
 - The CI release components now include the bundled `shaders\` folder with its license notices.
@@ -150,5 +154,6 @@ All notable ElyCast changes are documented here. This project follows
 
 [1.3.0]: https://github.com/kudasaixc/elycast/releases/tag/v1.3.0
 [1.3.1]: https://github.com/kudasaixc/elycast/releases/tag/v1.3.1
+[1.5.2]: https://github.com/kudasaixc/elycast/releases/tag/v1.5.2
 [1.2.0]: https://github.com/kudasaixc/elycast/releases/tag/v1.2.0
 [1.1]: https://github.com/kudasaixc/elycast/releases/tag/v1.1

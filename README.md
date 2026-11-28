@@ -21,7 +21,7 @@
 <p align="center">
   <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows11&logoColor=white">
   <img alt=".NET 8" src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white">
-  <img alt="ElyCast 1.3.1" src="https://img.shields.io/badge/ElyCast-1.3.1-27c4e8">
+  <img alt="ElyCast 1.5.2" src="https://img.shields.io/badge/ElyCast-1.5.2-27c4e8">
   <a href="LICENSE"><img alt="License MPL-2.0" src="https://img.shields.io/github/license/kudasaixc/elycast?color=2ea44f"></a>
   <a href="https://github.com/kudasaixc/elycast"><img alt="Open source" src="https://img.shields.io/badge/Open%20Source-GitHub-181717?logo=github"></a>
 </p>
@@ -32,7 +32,7 @@
 
 ElyCast combines live IPTV, video on demand, and local music and video in a single Windows interface. Playback uses libmpv by default, while a native D3D11 renderer can add GPU upscaling, frame interpolation, shaders, and live audio processing.
 
-The first-run wizard detects the CPU and GPU, downloads missing dependencies, benchmarks the system, and recommends a suitable playback engine. English is the default language. English and French can be switched instantly from onboarding or Settings, and the choice is saved in the protected application state.
+The first-run wizard detects the CPU and GPU, downloads missing dependencies, and recommends a suitable playback engine from the hardware and your content choices. English is the default language. English and French can be switched instantly from onboarding or Settings, and the choice is saved in the protected application state.
 
 > ElyCast does not provide subscriptions, channels, or media. You are responsible for using services and content that you are legally allowed to access.
 
