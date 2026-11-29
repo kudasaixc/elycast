@@ -6,6 +6,16 @@ All notable ElyCast changes are documented here. This project follows
 
 ## [Unreleased]
 
+## [1.5.3] - 2026-11-29
+
+### Added
+
+- **Export resources** slider in the clip export card: *Light* lowers ElyCast's priority so the computer stays smooth for other applications, *Balanced* keeps the previous behaviour, and *Full power* raises the priority and switches NVENC to its fastest settings for the same picture (measured on a 4K Anime4K export with an RTX 3060 Ti: 1.25x faster, same file size, VMAF within 0.07 point). The choice is remembered.
+
+### Fixed
+
+- Software AV1 exports (used by GPUs without an AV1 hardware encoder, such as RTX 30 and older) no longer show small grey squares flashing for a frame or two. The SVT-AV1 encoder bundled with libmpv corrupts 64x64 blocks at its faster presets; ElyCast now uses preset 6, which is clean and produces slightly smaller files.
+
 ## [1.5.2] - 2026-11-28
 
 ### Added
@@ -155,5 +165,6 @@ All notable ElyCast changes are documented here. This project follows
 [1.3.0]: https://github.com/kudasaixc/elycast/releases/tag/v1.3.0
 [1.3.1]: https://github.com/kudasaixc/elycast/releases/tag/v1.3.1
 [1.5.2]: https://github.com/kudasaixc/elycast/releases/tag/v1.5.2
+[1.5.3]: https://github.com/kudasaixc/elycast/releases/tag/v1.5.3
 [1.2.0]: https://github.com/kudasaixc/elycast/releases/tag/v1.2.0
 [1.1]: https://github.com/kudasaixc/elycast/releases/tag/v1.1

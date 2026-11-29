@@ -21,7 +21,7 @@
 <p align="center">
   <img alt="Windows x64" src="https://img.shields.io/badge/Windows-x64-0078D4?logo=windows11&logoColor=white">
   <img alt=".NET 8" src="https://img.shields.io/badge/.NET-8.0-512BD4?logo=dotnet&logoColor=white">
-  <img alt="ElyCast 1.5.2" src="https://img.shields.io/badge/ElyCast-1.5.2-27c4e8">
+  <img alt="ElyCast 1.5.3" src="https://img.shields.io/badge/ElyCast-1.5.3-27c4e8">
   <a href="LICENSE"><img alt="License MPL-2.0" src="https://img.shields.io/github/license/kudasaixc/elycast?color=2ea44f"></a>
   <a href="https://github.com/kudasaixc/elycast"><img alt="Open source" src="https://img.shields.io/badge/Open%20Source-GitHub-181717?logo=github"></a>
 </p>
@@ -58,7 +58,7 @@ The September reliability update adds accent-insensitive, multiword search (`Ctr
 - **RTX Video Super Resolution** for compatible NVIDIA RTX GPUs.
 - **ELYFLOW** frame interpolation through NVIDIA Optical Flow and FRUC.
 - **ELYCOLOR** live image profiles for color, contrast, gamma, hue, and shader chains.
-- **Clip export**: save a range of a film or episode (or record a live channel) as an MP4 (AV1 10-bit by default for small files, HEVC or H.264) with optional burned-in subtitles, a discreet ElyCast watermark in the corner of your choice, and the upscaling shaders (Anime4K, FSRCNNX, NIS, FSR), ELYCOLOR and ELYSOUND+ applied. AI upscalers engage when the export resolution is above the source. RTX VSR and frame generation are display-only and are not exported.
+- **Clip export**: save a range of a film or episode (or record a live channel) as an MP4 (AV1 10-bit by default for small files, HEVC or H.264) with optional burned-in subtitles, a discreet ElyCast watermark in the corner of your choice, and the upscaling shaders (Anime4K, FSRCNNX, NIS, FSR), ELYCOLOR and ELYSOUND+ applied. AI upscalers engage when the export resolution is above the source. An *Export resources* slider chooses between a light background export and full power. RTX VSR and frame generation are display-only and are not exported.
 - **Before/after comparison**: the player's split-screen button shows the source on the left and every active ElyCast enhancement on the right (upscaling shaders, image effects, ELYCOLOR, deband, RTX VSR, frame generation), with a divider you drag across the picture during playback. Clip exports can use the same split at the middle with two zoom insets (×2 to ×4) of the same area, picked automatically on the most detailed part of the picture or by a click on the preview.
 - Built-in GLSL shaders (Anime4K, FSRCNNX, NIS, FSR, CAS) and stackable image effects: sharp colours (KrigBilateral chroma), darker or thinner lines, adaptive sharpening, vibrance and anime deband. Everything ships with ElyCast, nothing is downloaded.
 - **ELYCOLOR Anime Ultra** (every anime effect, best plugged in) and **ELYCOLOR Anime Eco+** (quiet everyday look) profiles.
