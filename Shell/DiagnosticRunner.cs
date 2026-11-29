@@ -6,6 +6,7 @@ using Elysium_Cast_IPTV.Infrastructure;
 using Elysium_Cast_IPTV.Models;
 using Elysium_Cast_IPTV.Services;
 using Elysium_Cast_IPTV.Services.Audio;
+using Elysium_Cast_IPTV.Services.Export;
 using Elysium_Cast_IPTV.Services.Playback;
 using Elysium_Cast_IPTV.Services.Video;
 
@@ -104,8 +105,8 @@ internal sealed class DiagnosticRunner
         DebugConsole.Info("Diagnostic pipeline VSR+FRUC:\n" + Snapshot(backend, ElyFlowRendererInterop.GetState()));
     }
 
-    // ELYCAST_DIAGNOSTIC_EXPORT="start,end[,compare]" (seconds): one export
-    // through the clip card, logged with its output path.
+    // ELYCAST_DIAGNOSTIC_EXPORT="start,end[,compare][,background|balanced|maximum]"
+    // (seconds): one export through the clip card, logged with its output path.
     private async Task ExportAsync()
     {
         var spec = Environment.GetEnvironmentVariable("ELYCAST_DIAGNOSTIC_EXPORT")?.Split(',');
@@ -114,7 +115,10 @@ internal sealed class DiagnosticRunner
             !double.TryParse(spec[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var end))
             return;
         await Task.Delay(6000);
-        var output = await _clip.ExportForDiagnosticsAsync(start, end, spec.Length > 2 && spec[2] == "compare");
+        var extras = spec.Skip(2).Select(s => s.Trim()).ToList();
+        var resources = extras.FirstOrDefault(s => s is "background" or "balanced" or "maximum");
+        var output = await _clip.ExportForDiagnosticsAsync(start, end, extras.Contains("compare"),
+            resources == null ? null : ClipExportPlanner.ParseResources(resources));
         DebugConsole.Info("Diagnostic export finished: " + (output ?? "no output"));
     }
 

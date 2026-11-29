@@ -13,6 +13,13 @@ public enum ClipQuality { Standard, High, Maximum }
 /// <summary>Video format of an exported clip.</summary>
 public enum ClipCodec { Av1, Hevc, H264 }
 
+/// <summary>
+/// How much of the computer an export may take. The encoders already saturate
+/// their hardware (NVENC engine, or every CPU core for software encoders), so
+/// only the priority and the hardware-encoder effort change the speed.
+/// </summary>
+public enum ClipResources { Background, Balanced, Maximum }
+
 /// <summary>Corner of the mandatory ElyCast watermark.</summary>
 public enum ClipWatermarkPosition { TopLeft, TopRight, BottomLeft, BottomRight }
 
@@ -33,7 +40,8 @@ public sealed record ClipExportRequest(
     string? SubtitleTrackId = null,
     ClipCodec Codec = ClipCodec.Av1,
     ClipWatermarkPosition Watermark = ClipWatermarkPosition.BottomRight,
-    ClipCompareExport? Compare = null);
+    ClipCompareExport? Compare = null,
+    ClipResources Resources = ClipResources.Balanced);
 
 /// <summary>
 /// Before/after export: the source left of the middle, ElyCast right of it,
@@ -184,7 +192,7 @@ public static class ClipExportPlanner
         Set("of", "mp4");
         Set("ofopts", "movflags=+faststart");
         Set("ovc", encoder);
-        Set("ovcopts", EncoderOptions(encoder, request.Quality));
+        Set("ovcopts", EncoderOptions(encoder, request.Quality, request.Resources));
         Set("oac", "aac");
         Set("oacopts", "b=" + (request.Quality == ClipQuality.Standard ? "192k" : "256k"));
         Set("ocopy-metadata", "no");
@@ -321,15 +329,47 @@ public static class ClipExportPlanner
         return zoom.InsetsTop ? Math.Max(0, outputHeight - margin - stripHeight) : margin;
     }
 
+    /// <summary>Persisted resource level ("background", "balanced", "maximum"); unknown values fall back to balanced.</summary>
+    public static ClipResources ParseResources(string? value) => value switch
+    {
+        "background" => ClipResources.Background,
+        "maximum" => ClipResources.Maximum,
+        _ => ClipResources.Balanced
+    };
+
+    public static string ResourcesSetting(ClipResources resources) => resources switch
+    {
+        ClipResources.Background => "background",
+        ClipResources.Maximum => "maximum",
+        _ => "balanced"
+    };
+
+    /// <summary>
+    /// Priority class of the process while it exports. Background leaves the
+    /// CPU and the GPU queue to the other applications first; Maximum keeps the
+    /// export at full speed while the computer is busy with something else.
+    /// </summary>
+    public static System.Diagnostics.ProcessPriorityClass PriorityFor(ClipResources resources) => resources switch
+    {
+        ClipResources.Background => System.Diagnostics.ProcessPriorityClass.BelowNormal,
+        ClipResources.Maximum => System.Diagnostics.ProcessPriorityClass.High,
+        _ => System.Diagnostics.ProcessPriorityClass.Normal
+    };
+
     // Filter arguments: quoted at graph level, ':' escaped at option level.
     private static string GraphPath(string path) => "'" + path.Replace('\\', '/').Replace(":", "\\:") + "'";
 
-    public static string EncoderOptions(string encoder, ClipQuality quality)
+    public static string EncoderOptions(string encoder, ClipQuality quality, ClipResources resources = ClipResources.Balanced)
     {
         var level = (int)quality;
         // Offline export: slowest NVENC preset, adaptive quantization, lookahead
         // and full-resolution multipass cost encode time, not file quality.
-        const string nvenc = "preset=p7,tune=hq,rc=vbr,b=0,spatial-aq=1,temporal-aq=1,rc-lookahead=32,multipass=fullres,b_ref_mode=middle";
+        // Maximum drops to p5 without multipass: measured on a 4K Anime4K
+        // export (RTX 3060 Ti), 1.25x faster, same file size and VMAF within
+        // 0.07 point, which reaches the speed of the render pipeline itself.
+        var nvenc = (resources == ClipResources.Maximum ? "preset=p5,multipass=disabled" : "preset=p7,multipass=fullres") +
+                    ",tune=hq,rc=vbr,b=0,spatial-aq=1,temporal-aq=1,rc-lookahead=32,b_ref_mode=middle";
+        var h264Preset = resources == ClipResources.Maximum ? 4 : 5 + level;
         return encoder switch
         {
             "av1_nvenc" => $"{nvenc},cq={new[] { 36, 32, 28 }[level]}",
@@ -344,7 +384,7 @@ public static class ClipExportPlanner
             // without an AV1 hardware encoder (RTX 30 and older).
             "libsvtav1" => $"preset=6,crf={new[] { 36, 32, 28 }[level]}",
             "libx265" => $"preset=medium,crf={new[] { 24, 21, 18 }[level]}",
-            "h264_nvenc" => $"preset=p{5 + level},tune=hq,rc=vbr,cq={new[] { 23, 19, 16 }[level]},b=0,profile=high",
+            "h264_nvenc" => $"preset=p{h264Preset},tune=hq,rc=vbr,cq={new[] { 23, 19, 16 }[level]},b=0,profile=high",
             "h264_amf" => $"quality=quality,rc=cqp,qp_i={new[] { 22, 18, 15 }[level]},qp_p={new[] { 24, 20, 17 }[level]},profile=high",
             "h264_qsv" => $"preset=slower,global_quality={new[] { 23, 19, 16 }[level]},profile=high",
             _ => $"preset={(level == 0 ? "medium" : "slow")},crf={new[] { 21, 18, 15 }[level]},profile=high"

@@ -124,6 +124,7 @@ public static class StateStore
         s.ElyColorCustomFilters.RemoveAll(filter => filter == null);
         s.VideoEffects = Video.ShaderCatalog.NormalizeEffects(s.VideoEffects);
         s.ClipWatermarkPosition = Export.ClipExportPlanner.WatermarkSetting(Export.ClipExportPlanner.ParseWatermarkPosition(s.ClipWatermarkPosition));
+        s.ClipExportResources = Export.ClipExportPlanner.ResourcesSetting(Export.ClipExportPlanner.ParseResources(s.ClipExportResources));
         foreach (var filter in s.ElyColorCustomFilters)
             filter.VideoEffects = Video.ShaderCatalog.NormalizeEffects(filter.VideoEffects);
         s.ElySoundCustomProfile ??= ElySoundProfile.DefaultCustom();

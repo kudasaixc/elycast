@@ -68,6 +68,16 @@ public sealed class ClipExporter
         var folder = Path.GetDirectoryName(request.OutputPath);
         if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
 
+        // libmpv's decoder, renderer and encoder threads belong to this process:
+        // its priority class is the export's share of the computer.
+        using var priority = PriorityScope.Enter(ClipExportPlanner.PriorityFor(request.Resources));
+        return RunAttempts(request, attempts, progress, token);
+    }
+
+    private static ClipExportResult RunAttempts(ClipExportRequest request,
+        IReadOnlyList<(string Encoder, IReadOnlyList<KeyValuePair<string, string>> Options)> attempts,
+        IProgress<ClipExportProgress>? progress, CancellationToken token)
+    {
         foreach (var (encoder, options) in attempts)
         {
             token.ThrowIfCancellationRequested();
@@ -101,6 +111,43 @@ public sealed class ClipExporter
             return new(ClipExportOutcome.Completed, "Export complete.", encoder);
         }
         return new(ClipExportOutcome.Failed, "No video encoder could be opened.");
+    }
+
+    /// <summary>Raises or lowers the process priority class for one export and restores the previous one.</summary>
+    private sealed class PriorityScope : IDisposable
+    {
+        private readonly ProcessPriorityClass? _previous;
+
+        private PriorityScope(ProcessPriorityClass? previous) => _previous = previous;
+
+        public static PriorityScope Enter(ProcessPriorityClass target)
+        {
+            try
+            {
+                using var process = Process.GetCurrentProcess();
+                var previous = process.PriorityClass;
+                if (previous == target) return new(null);
+                process.PriorityClass = target;
+                DebugConsole.Info($"Clip export: process priority {previous} -> {target}.");
+                return new(previous);
+            }
+            catch (Exception ex)
+            {
+                DebugConsole.Warn("Clip export: process priority unchanged (" + ex.Message + ").");
+                return new(null);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_previous is not { } previous) return;
+            try
+            {
+                using var process = Process.GetCurrentProcess();
+                process.PriorityClass = previous;
+            }
+            catch (Exception ex) { DebugConsole.Warn("Clip export: process priority not restored (" + ex.Message + ")."); }
+        }
     }
 
     private enum AttemptOutcome { Completed, Cancelled, Failed, EncoderUnavailable }

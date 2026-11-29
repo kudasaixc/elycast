@@ -39,6 +39,7 @@ internal sealed class ClipExportController
     private IReadOnlyList<VideoTrack> _subtitleTracks = [];
     private string? _playingSubtitleId;
     private bool _syncingWatermark;
+    private bool _syncingResources;
 
     private MpvHwndBackend? _recordBackend;
     private PlayItem? _recordItem;
@@ -155,6 +156,10 @@ internal sealed class ClipExportController
         _syncingWatermark = true;
         ComboTags.Select(_view.ClipWatermarkCombo, _store.Settings.ClipWatermarkPosition);
         _syncingWatermark = false;
+        _syncingResources = true;
+        _view.ClipResourcesSlider.Value = (int)ClipExportPlanner.ParseResources(_store.Settings.ClipExportResources);
+        _syncingResources = false;
+        DescribeResources();
         return true;
     }
 
@@ -212,6 +217,7 @@ internal sealed class ClipExportController
         _view.ClipOpenFolderBtn.Visibility = !exporting && _lastOutput != null ? Visibility.Visible : Visibility.Collapsed;
         _view.ClipStartBox.IsEnabled = _view.ClipEndBox.IsEnabled = !exporting;
         _view.ClipResolutionCombo.IsEnabled = _view.ClipQualityCombo.IsEnabled = _view.ClipSubtitleCombo.IsEnabled = _view.ClipFormatCombo.IsEnabled = _view.ClipWatermarkCombo.IsEnabled = !exporting;
+        _view.ClipResourcesSlider.IsEnabled = !exporting;
         Compare.Render(exporting);
         UpdateDuration();
         UpdateRecordText();
@@ -237,6 +243,30 @@ internal sealed class ClipExportController
         if (_syncingWatermark || _view.ClipWatermarkCombo.SelectedItem is not ComboBoxItem { Tag: string corner }) return;
         _store.Settings.ClipWatermarkPosition = corner;
         _store.Save();
+    }
+
+    public void OnResourcesChanged()
+    {
+        DescribeResources();
+        if (_syncingResources) return;
+        _store.Settings.ClipExportResources = ClipExportPlanner.ResourcesSetting(SelectedResources);
+        _store.Save();
+    }
+
+    private ClipResources SelectedResources => (ClipResources)Math.Clamp((int)Math.Round(_view.ClipResourcesSlider.Value), 0, 2);
+
+    private void DescribeResources()
+    {
+        var (name, hint) = SelectedResources switch
+        {
+            ClipResources.Background => ("Light",
+                "Low priority: the computer stays smooth for other applications, the export takes longer when they are busy."),
+            ClipResources.Maximum => ("Full power",
+                "High priority and the fastest hardware encoder settings: the export takes the whole computer."),
+            _ => ("Balanced", "Normal priority and the most efficient encoder settings.")
+        };
+        _view.ClipResourcesValue.Text = LocalizationService.T(name);
+        _view.ClipResourcesHint.Text = LocalizationService.T(hint);
     }
 
     private void UpdateDuration()
@@ -318,9 +348,10 @@ internal sealed class ClipExportController
             var codec = _view.ClipFormatCombo.SelectedItem is ComboBoxItem { Tag: string c } &&
                         Enum.TryParse<ClipCodec>(c, out var parsedCodec) ? parsedCodec : ClipCodec.Av1;
             var watermark = ClipExportPlanner.ParseWatermarkPosition(settings.ClipWatermarkPosition);
-            var request = new ClipExportRequest(source, output, start, end, width, outHeight, quality, _audioTrackId, subtitles, codec, watermark, compare);
+            var resources = SelectedResources;
+            var request = new ClipExportRequest(source, output, start, end, width, outHeight, quality, _audioTrackId, subtitles, codec, watermark, compare, resources);
             DebugConsole.Info($"Clip export: {(start is { } s ? ClipExportPlanner.FormatTime(s) : "recording")}" +
-                              $"{(end is { } e ? " -> " + ClipExportPlanner.FormatTime(e) : "")}, {width}x{outHeight}, {quality}, " +
+                              $"{(end is { } e ? " -> " + ClipExportPlanner.FormatTime(e) : "")}, {width}x{outHeight}, {quality}, {resources} resources, " +
                               $"pipeline: {string.Join(" + ", ClipExportPlanner.DescribePipeline(settings).DefaultIfEmpty("none"))}" +
                               (compare != null ? string.Create(System.Globalization.CultureInfo.InvariantCulture,
                                   $", before/after with zoom x{compare.Parameters.Zoom!.Factor:0} at {compare.Parameters.Zoom.X:0.00},{compare.Parameters.Zoom.Y:0.00}") : ""));
@@ -372,10 +403,11 @@ internal sealed class ClipExportController
     public void Cancel() => _exportCts?.Cancel();
 
     /// <summary>Diagnostics (ELYCAST_DIAGNOSTIC_EXPORT): exports a range of the playing media through the card.</summary>
-    public async Task<string?> ExportForDiagnosticsAsync(double start, double end, bool compare)
+    public async Task<string?> ExportForDiagnosticsAsync(double start, double end, bool compare, ClipResources? resources = null)
     {
         Open();
         if (!IsOpen) return null;
+        if (resources is { } level) _view.ClipResourcesSlider.Value = (int)level;
         _view.ClipStartBox.Text = ClipExportPlanner.FormatTime(start);
         _view.ClipEndBox.Text = ClipExportPlanner.FormatTime(end);
         _view.ClipCompareSwitch.IsChecked = compare;

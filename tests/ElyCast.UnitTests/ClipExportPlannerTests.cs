@@ -95,6 +95,43 @@ public class ClipExportPlannerTests
         Assert.Equal("libx264", ClipExportPlanner.EncodersFor(ClipCodec.H264)[^1]);
     }
 
+    [Fact]
+    public void Full_power_uses_the_fast_nvenc_settings_and_high_priority()
+    {
+        var balanced = ClipExportPlanner.EncoderOptions("hevc_nvenc", ClipQuality.High);
+        var full = ClipExportPlanner.EncoderOptions("hevc_nvenc", ClipQuality.High, ClipResources.Maximum);
+        Assert.Contains("preset=p7", balanced);
+        Assert.Contains("multipass=fullres", balanced);
+        Assert.Contains("preset=p5", full);
+        Assert.Contains("multipass=disabled", full);
+        Assert.Contains("cq=25", full);
+        Assert.Contains("preset=p4", ClipExportPlanner.EncoderOptions("h264_nvenc", ClipQuality.Maximum, ClipResources.Maximum));
+        Assert.Equal(System.Diagnostics.ProcessPriorityClass.High, ClipExportPlanner.PriorityFor(ClipResources.Maximum));
+        Assert.Equal(System.Diagnostics.ProcessPriorityClass.BelowNormal, ClipExportPlanner.PriorityFor(ClipResources.Background));
+    }
+
+    [Theory]
+    [InlineData(ClipResources.Background)]
+    [InlineData(ClipResources.Maximum)]
+    public void Resources_never_change_software_encoder_settings(ClipResources resources)
+    {
+        foreach (var encoder in new[] { "libsvtav1", "libx265", "libx264" })
+            Assert.Equal(ClipExportPlanner.EncoderOptions(encoder, ClipQuality.High),
+                ClipExportPlanner.EncoderOptions(encoder, ClipQuality.High, resources));
+    }
+
+    [Theory]
+    [InlineData("background", ClipResources.Background)]
+    [InlineData("maximum", ClipResources.Maximum)]
+    [InlineData("balanced", ClipResources.Balanced)]
+    [InlineData("turbo", ClipResources.Balanced)]
+    [InlineData(null, ClipResources.Balanced)]
+    public void Resource_levels_round_trip_and_default_to_balanced(string? value, ClipResources expected)
+    {
+        Assert.Equal(expected, ClipExportPlanner.ParseResources(value));
+        Assert.Equal(expected, ClipExportPlanner.ParseResources(ClipExportPlanner.ResourcesSetting(expected)));
+    }
+
     [Theory]
     [InlineData(ClipQuality.Standard)]
     [InlineData(ClipQuality.High)]

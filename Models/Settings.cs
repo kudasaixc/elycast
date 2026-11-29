@@ -59,6 +59,8 @@ public class Settings
     public List<string> VideoEffects { get; set; } = new();
     // Corner of the mandatory clip-export watermark: top-left | top-right | bottom-left | bottom-right.
     public string ClipWatermarkPosition { get; set; } = "bottom-right";
+    // Share of the computer a clip export may take: background | balanced | maximum.
+    public string ClipExportResources { get; set; } = "balanced";
     public string ElyColorFilterId { get; set; } = "off";
     public List<ElyColorFilter> ElyColorCustomFilters { get; set; } = new();
     public bool ElySoundEnabled { get; set; } = false;
