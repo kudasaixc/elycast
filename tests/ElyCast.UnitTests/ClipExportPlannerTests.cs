@@ -95,6 +95,16 @@ public class ClipExportPlannerTests
         Assert.Equal("libx264", ClipExportPlanner.EncodersFor(ClipCodec.H264)[^1]);
     }
 
+    [Theory]
+    [InlineData(ClipQuality.Standard)]
+    [InlineData(ClipQuality.High)]
+    [InlineData(ClipQuality.Maximum)]
+    public void Software_av1_avoids_the_presets_that_corrupt_superblocks(ClipQuality quality)
+    {
+        // SVT-AV1 presets 7+ of the bundled libmpv emit flat grey 64x64 blocks.
+        Assert.StartsWith("preset=6,", ClipExportPlanner.EncoderOptions("libsvtav1", quality));
+    }
+
     [Fact]
     public void Every_export_carries_the_watermark_before_the_420_conversion()
     {

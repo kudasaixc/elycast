@@ -337,7 +337,12 @@ public static class ClipExportPlanner
             "av1_amf" => $"usage=transcoding,quality=quality,rc=cqp,qp_i={new[] { 120, 100, 84 }[level]},qp_p={new[] { 130, 110, 94 }[level]}",
             "hevc_amf" => $"usage=transcoding,quality=quality,rc=cqp,qp_i={new[] { 25, 22, 19 }[level]},qp_p={new[] { 27, 24, 21 }[level]},profile=main10",
             "av1_qsv" or "hevc_qsv" => $"preset=slower,global_quality={new[] { 27, 24, 21 }[level]}",
-            "libsvtav1" => $"preset=8,crf={new[] { 36, 32, 28 }[level]}",
+            // Presets 7 and 8 of the SVT-AV1 bundled with libmpv (4.1.0-180)
+            // emit corrupted 64x64 superblocks for a frame or two (flat grey
+            // squares, worst before scene cuts); preset 6 is clean on the
+            // same frames and even smaller. This is the AV1 path of every GPU
+            // without an AV1 hardware encoder (RTX 30 and older).
+            "libsvtav1" => $"preset=6,crf={new[] { 36, 32, 28 }[level]}",
             "libx265" => $"preset=medium,crf={new[] { 24, 21, 18 }[level]}",
             "h264_nvenc" => $"preset=p{5 + level},tune=hq,rc=vbr,cq={new[] { 23, 19, 16 }[level]},b=0,profile=high",
             "h264_amf" => $"quality=quality,rc=cqp,qp_i={new[] { 22, 18, 15 }[level]},qp_p={new[] { 24, 20, 17 }[level]},profile=high",
